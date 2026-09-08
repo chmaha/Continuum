@@ -1,0 +1,9 @@
+[package]
+name = "continuum-dsp"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+realfft = "3.5.0"
+symphonia = { version = "0.5", features = ["all"] }
