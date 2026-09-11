@@ -81,17 +81,47 @@ impl EditorState {
     }
 }
 
-fn do_load(path: &Path, ir_state: &Arc<Mutex<IrState>>, status: &Arc<Mutex<LoadStatus>>) {
-    *status.lock().unwrap() = LoadStatus::Loading;
-    match continuum_dsp::ir::load_ir_normalized(path) {
+/// Built-in roomtone presets, baked directly into the binary rather than
+/// read from disk at runtime -- like the fonts in `theme.rs`, this keeps
+/// them available regardless of where the plugin is installed, and (per
+/// `IrState`'s own doc comment) means a saved project recalls the exact
+/// same roomtone without depending on the install surviving intact.
+struct BuiltinPreset {
+    name: &'static str,
+    flac_bytes: &'static [u8],
+    /// Manual nudge (in dB) on top of the usual RMS-match calibration --
+    /// for a source recording that's technically fine but ends up
+    /// noticeably quieter than the other built-in presets once loaded.
+    extra_gain_db: f32,
+}
+
+static BUILTIN_PRESETS: [BuiltinPreset; 3] = [
+    BuiltinPreset { name: "Rosemary Hall", flac_bytes: include_bytes!("../assets/roomtone/Hall.flac"), extra_gain_db: 0.0 },
+    BuiltinPreset { name: "Ivory Chapel", flac_bytes: include_bytes!("../assets/roomtone/Chapel.flac"), extra_gain_db: 0.0 },
+    BuiltinPreset { name: "Dutch Church", flac_bytes: include_bytes!("../assets/roomtone/Church.flac"), extra_gain_db: 10.0 },
+];
+
+/// Shared by `do_load` (user file) and `do_load_builtin` (embedded preset)
+/// -- the only difference between the two is where the decoded+normalized
+/// IR and its display name come from.
+fn apply_loaded(
+    name: String,
+    extra_gain_db: f32,
+    result: Result<continuum_dsp::ir::NormalizedIr, continuum_dsp::ir::IrError>,
+    ir_state: &Arc<Mutex<IrState>>,
+    status: &Arc<Mutex<LoadStatus>>,
+) {
+    match result {
         Ok(normalized) => {
             let mut state = ir_state.lock().expect("poisoned ir_state mutex");
-            state.file_name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+            state.file_name = Some(name);
             state.sample_rate = normalized.sample_rate;
             state.channels = normalized.channels;
             // RMS-to-RMS match against the driving noise's fixed level --
-            // see `IrState::calibration_gain_db`'s doc comment.
-            state.calibration_gain_db = normalized.source_rms_db - crate::NOISE_RMS_DBFS;
+            // see `IrState::calibration_gain_db`'s doc comment -- plus
+            // whatever manual `extra_gain_db` nudge this source calls for
+            // (always 0 for a user-dropped file, see `do_load`).
+            state.calibration_gain_db = normalized.source_rms_db - crate::NOISE_RMS_DBFS + extra_gain_db;
             state.generation = state.generation.wrapping_add(1);
             drop(state);
             *status.lock().unwrap() = LoadStatus::Idle;
@@ -100,6 +130,19 @@ fn do_load(path: &Path, ir_state: &Arc<Mutex<IrState>>, status: &Arc<Mutex<LoadS
             *status.lock().unwrap() = LoadStatus::Error(e.to_string());
         }
     }
+}
+
+fn do_load(path: &Path, ir_state: &Arc<Mutex<IrState>>, status: &Arc<Mutex<LoadStatus>>) {
+    *status.lock().unwrap() = LoadStatus::Loading;
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let result = continuum_dsp::ir::load_ir_normalized(path);
+    apply_loaded(name, 0.0, result, ir_state, status);
+}
+
+fn do_load_builtin(preset: &'static BuiltinPreset, ir_state: &Arc<Mutex<IrState>>, status: &Arc<Mutex<LoadStatus>>) {
+    *status.lock().unwrap() = LoadStatus::Loading;
+    let result = continuum_dsp::ir::load_ir_normalized_bytes(preset.flac_bytes, "flac");
+    apply_loaded(preset.name.to_owned(), preset.extra_gain_db, result, ir_state, status);
 }
 
 /// Removes the loaded roomtone, reverting to the empty/no-file state --
@@ -127,6 +170,20 @@ fn spawn_load(path: PathBuf, ir_state: Arc<Mutex<IrState>>, status: Arc<Mutex<Lo
     }
     std::thread::spawn(move || {
         do_load(&path, &ir_state, &status);
+        is_loading.store(false, Ordering::SeqCst);
+        ctx.request_repaint();
+    });
+}
+
+/// Loads a built-in preset on a background thread, same reasoning as
+/// `spawn_load` -- decoding a FLAC clip is real work even though it's
+/// already in memory rather than on disk.
+fn spawn_load_builtin(preset: &'static BuiltinPreset, ir_state: Arc<Mutex<IrState>>, status: Arc<Mutex<LoadStatus>>, is_loading: Arc<AtomicBool>, ctx: egui::Context) {
+    if is_loading.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        do_load_builtin(preset, &ir_state, &status);
         is_loading.store(false, Ordering::SeqCst);
         ctx.request_repaint();
     });
@@ -181,7 +238,7 @@ pub fn draw(ui: &mut egui::Ui, setter: &ParamSetter, params: &ContinuumParams, s
                 drop_zone(ui, params, state);
 
                 ui.add_space(GAP_DROPZONE_SLOTS);
-                preset_slots(ui);
+                preset_slots(ui, params, state);
 
                 ui.add_space(GAP_SLOTS_KNOB);
                 gain_knob(ui, setter, params);
@@ -300,16 +357,21 @@ fn slot_button_height(ui: &egui::Ui) -> f32 {
     ui.fonts(|f| f.row_height(&theme::label_font(16.0))) + 10.0
 }
 
-/// Unwired preview of the built-in roomtone preset slots -- purely visual
-/// for now (see conversation: layout-only, nothing to wire up yet).
-fn preset_slots(ui: &mut egui::Ui) {
+/// The built-in roomtone preset slots -- one click loads that preset's
+/// embedded FLAC clip the same way a dropped/browsed file would, via
+/// `spawn_load_builtin`.
+fn preset_slots(ui: &mut egui::Ui, params: &ContinuumParams, editor_state: &EditorState) {
     const GAP: f32 = 10.0;
     let btn_h = slot_button_height(ui);
     let btn_w = (ui.available_width() - GAP * 2.0) / 3.0;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = GAP;
-        for i in 1..=3 {
-            theme::preset_slot_button(ui, egui::vec2(btn_w, btn_h), &format!("SLOT {i}"));
+        for preset in BUILTIN_PRESETS.iter() {
+            let label = preset.name.to_uppercase();
+            let clicked = theme::preset_slot_button(ui, egui::vec2(btn_w, btn_h), &label).clicked();
+            if clicked {
+                spawn_load_builtin(preset, params.ir_state.clone(), editor_state.status.clone(), editor_state.is_loading.clone(), ui.ctx().clone());
+            }
         }
     });
 }

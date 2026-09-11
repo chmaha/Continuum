@@ -591,11 +591,18 @@ pub fn clear_button(ui: &mut Ui, rect: Rect) -> Response {
     response
 }
 
+// Horizontal breathing room reserved on each side of a slot button's
+// label -- the shrink-to-fit loop below targets `size.x` minus this much.
+const SLOT_LABEL_H_PADDING: f32 = 10.0;
+// Smallest the slot label font is allowed to shrink to before we just
+// accept an overflow -- below this a preset name stops being legible.
+const SLOT_LABEL_MIN_FONT: f32 = 10.0;
+
 // ---------------------------------------------------------------------
-// Preset-slot button -- unwired layout preview for the built-in roomtone
-// slots discussed for a later change; visually a smaller sibling of the
+// Preset-slot button -- loads one of the built-in roomtone presets (see
+// `editor::BUILTIN_PRESETS`) on click; visually a smaller sibling of the
 // drop zone's own bordered box (same corner radius family, same border
-// color language), not yet connected to any param or click behavior.
+// color language).
 // ---------------------------------------------------------------------
 pub fn preset_slot_button(ui: &mut Ui, size: Vec2, label: &str) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
@@ -603,7 +610,18 @@ pub fn preset_slot_button(ui: &mut Ui, size: Vec2, label: &str) -> Response {
         let border_color = if response.hovered() { ACCENT } else { ACCENT_DIM };
         ui.painter().rect_filled(rect, 8.0, VOID_900);
         ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.5_f32, border_color), StrokeKind::Inside);
-        let galley = ui.painter().layout_no_wrap(label.to_owned(), label_font(16.0), WARM_ASH);
+        // Preset names vary in length ("Dutch Church" vs "Rosemary Hall")
+        // -- shrink the font in half-point steps rather than fixing it at
+        // 16.0, so a longer name doesn't clip or spill past the border.
+        let max_width = size.x - SLOT_LABEL_H_PADDING;
+        let mut font_size = 16.0_f32;
+        let galley = loop {
+            let galley = ui.painter().layout_no_wrap(label.to_owned(), label_font(font_size), WARM_ASH);
+            if galley.size().x <= max_width || font_size <= SLOT_LABEL_MIN_FONT {
+                break galley;
+            }
+            font_size -= 0.5;
+        };
         let text_pos = rect.center() - galley.size() / 2.0;
         ui.painter().galley(text_pos, galley, Color32::WHITE);
     }

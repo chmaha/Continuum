@@ -7,6 +7,7 @@
 //! any sample format/rate, mono or stereo (or more channels, downmixed).
 
 use std::fmt;
+use std::io::Cursor;
 use std::path::Path;
 
 use symphonia::core::audio::{AudioBufferRef, SampleBuffer};
@@ -72,6 +73,24 @@ pub fn load_audio_file(path: &Path) -> Result<DecodedAudio, IrError> {
         hint.with_extension(ext);
     }
 
+    decode_audio(mss, hint)
+}
+
+/// Same decode path as `load_audio_file`, but for audio baked into the
+/// binary via `include_bytes!` (Continuum's built-in roomtone presets)
+/// rather than a file on disk -- there's no path to read an extension
+/// from, so the caller supplies one directly (e.g. `"flac"`) as a probe
+/// hint.
+pub fn load_audio_bytes(bytes: &'static [u8], ext_hint: &str) -> Result<DecodedAudio, IrError> {
+    let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
+
+    let mut hint = Hint::new();
+    hint.with_extension(ext_hint);
+
+    decode_audio(mss, hint)
+}
+
+fn decode_audio(mss: MediaSourceStream, hint: Hint) -> Result<DecodedAudio, IrError> {
     let probed = symphonia::default::get_probe()
         .format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default())
         .map_err(IrError::Decode)?;
@@ -189,7 +208,16 @@ pub struct NormalizedIr {
 /// generated roomtone's loudness doesn't depend on how hot the original
 /// recording happened to be.
 pub fn load_ir_normalized(path: &Path) -> Result<NormalizedIr, IrError> {
-    let mut audio = load_audio_file(path)?;
+    normalize_ir(load_audio_file(path)?)
+}
+
+/// Same normalization as `load_ir_normalized`, for one of Continuum's
+/// built-in presets loaded via `load_audio_bytes`.
+pub fn load_ir_normalized_bytes(bytes: &'static [u8], ext_hint: &str) -> Result<NormalizedIr, IrError> {
+    normalize_ir(load_audio_bytes(bytes, ext_hint)?)
+}
+
+fn normalize_ir(mut audio: DecodedAudio) -> Result<NormalizedIr, IrError> {
     remove_dc(&mut audio.channels);
     apply_edge_fades(&mut audio.channels, audio.sample_rate, EDGE_FADE_SECONDS);
 
