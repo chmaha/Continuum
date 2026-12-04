@@ -209,7 +209,7 @@ impl Plugin for ContinuumPlugin {
     const NAME: &'static str = "Continuum";
     const VENDOR: &'static str = "chmaha";
     const URL: &'static str = "https://github.com/chmaha";
-    const EMAIL: &'static str = "info@example.com";
+    const EMAIL: &'static str = "";
 
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
