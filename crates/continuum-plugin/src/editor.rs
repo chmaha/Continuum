@@ -310,7 +310,7 @@ fn about_popup(ui: &mut egui::Ui, canvas_rect: egui::Rect, show_about: &mut bool
         ui.add_space(10.0);
         ui.label(RichText::new(ABOUT_COPYRIGHT).font(theme::label_font(12.5)).color(theme::WARM_ASH));
         ui.add_space(14.0);
-        ui.label(RichText::new("DSP: Christopher Hampson").font(theme::label_font(13.0)).color(theme::WARM_ASH));
+        ui.label(RichText::new("DSP: chmaha").font(theme::label_font(13.0)).color(theme::WARM_ASH));
         ui.add_space(6.0);
         ui.label(RichText::new("GUI: Chloe Roux").font(theme::label_font(13.0)).color(theme::WARM_ASH));
     });
