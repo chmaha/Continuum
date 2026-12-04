@@ -43,9 +43,7 @@ const ABOUT_BTN_MARGIN: f32 = 14.0;
 const ABOUT_PANEL_SIZE: egui::Vec2 = egui::Vec2::new(280.0, 215.0);
 const ABOUT_CLOSE_SIZE: f32 = 18.0;
 const ABOUT_CLOSE_MARGIN: f32 = 10.0;
-/// Matches the sibling Mainframe7 project's `credits::COPYRIGHT` text
-/// verbatim (same vendor/brand across the product line).
-const ABOUT_COPYRIGHT: &str = "\u{a9} 2026 Acoustic Alchemy. All rights reserved.";
+const ABOUT_COPYRIGHT: &str = "\u{a9} 2026 chmaha";
 
 #[derive(Clone)]
 enum LoadStatus {
